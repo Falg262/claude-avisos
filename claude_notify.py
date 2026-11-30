@@ -101,33 +101,52 @@ def main():
                     return e['message_id']
         return send(texto)
 
-    cwd = dados.get('cwd') or os.environ.get('CLAUDE_PROJECT_DIR', '')
-    base = re.split(r'[\\/]\.claude[\\/]worktrees[\\/]', cwd)[0].rstrip('/\\')
-    projeto = os.path.basename(base) if base else ''
-    if dados.get('session_title'):
-        projeto = ' · '.join(p for p in [projeto, dados['session_title']] if p)
-    # pedido vindo de um projeto do app: troca o id pelo nome (CLAUDE_NOTIFY_PROJETOS = JSON {"chan_...": "nome"})
-    m = re.search(r'<project id="(chan_[A-Za-z0-9]+)"', dados.get('prompt') or '') if evento == 'inicio' else None
-    if m:
-        nome = None
-        # o começo do histórico da sessão traz 'Project: "<nome>" (id: `chan_...`)'
+    # Nome do projeto. Sessão de projeto do app (nuvem): o nome vem do pedido (<project ... name="...">)
+    # ou do começo do histórico ('Project: "<nome>" (id: `chan_...`)'). Uma vez achado, fica salvo no
+    # estado da sessão e vale para todas as mensagens seguintes, inclusive as que chegam sem o nome
+    # (recados do coordenador, avisos do sistema). Só sessão fora de projeto usa o nome da pasta.
+    prompt_bruto = dados.get('prompt') or ''
+    nome_app, chan = None, None
+    mm = re.search(r'<project id="(chan_[A-Za-z0-9]+)"[^>]*?\bname="([^"]{1,80})"', prompt_bruto)
+    if mm:
+        chan, nome_app = mm.group(1), mm.group(2)
+    if not nome_app:
         try:
             with open(dados.get('transcript_path') or '', encoding='utf-8', errors='replace') as f:
-                for _, linha in zip(range(80), f):
-                    mm = re.search(r'Project: \\?"(.{1,80}?)\\?" \(id: `?' + re.escape(m.group(1)), linha)
+                for _, linha in zip(range(200), f):
+                    mm = re.search(r'Project: \\?"([^"\\]{1,80})\\?" \(id: `?(chan_[A-Za-z0-9]+)', linha)
+                    if mm and mm.group(1) != '<nome>':
+                        nome_app, chan = mm.group(1), mm.group(2)
+                        break
+                    mm = re.search(r'<project id=\\?"(chan_[A-Za-z0-9]+)\\?"[^>]*?\bname=\\?"([^"\\]{1,80})\\?"', linha)
                     if mm:
-                        nome = mm.group(1)
+                        chan, nome_app = mm.group(1), mm.group(2)
                         break
         except Exception:
             pass
-        if not nome:
+    if not nome_app:
+        mm = re.search(r'<project id="(chan_[A-Za-z0-9]+)"', prompt_bruto)
+        chan = chan or (mm.group(1) if mm else None)
+        if chan:
             try:
-                nome = json.loads(os.environ.get('CLAUDE_NOTIFY_PROJETOS', '{}')).get(m.group(1))
+                nome_app = json.loads(os.environ.get('CLAUDE_NOTIFY_PROJETOS', '{}')).get(chan)
             except Exception:
-                nome = None
-        projeto = nome or ''  # projeto do app sem nome conhecido: não mostra a pasta
-    if evento != 'inicio':
-        projeto = (get_estado() or {}).get('projeto') or projeto
+                nome_app = None
+    salvo = (get_estado() or {}).get('projeto')
+    if nome_app:
+        projeto = nome_app
+    elif salvo:
+        projeto = salvo  # já tinha o nome desta sessão: não troca pela pasta
+    elif chan or re.match(r'^\s*<(wake|relay|coordinator-relay|system)', prompt_bruto):
+        projeto = ''  # projeto do app sem nome conhecido: aviso genérico, nunca "user" ou "obsidian-vault"
+    else:
+        cwd = dados.get('cwd') or os.environ.get('CLAUDE_PROJECT_DIR', '')
+        base = re.split(r'[\\/]\.claude[\\/]worktrees[\\/]', cwd)[0].rstrip('/\\')
+        projeto = os.path.basename(base) if base else ''
+        if projeto in ('user', 'root', 'home', 'workspace', 'workspaces'):
+            projeto = ''  # pasta genérica da nuvem não é nome de projeto
+        if dados.get('session_title'):
+            projeto = ' · '.join(p for p in [projeto, dados['session_title']] if p)
     cab = f'📁 {esc(projeto)}' if projeto else ''
     juntar = lambda ls: '\n'.join(l for l in ls if l)
 
