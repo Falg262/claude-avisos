@@ -9,6 +9,7 @@ curl -fsSL https://raw.githubusercontent.com/Falg262/claude-avisos/main/setup-nu
 ```
 
 Variáveis do ambiente: `CLAUDE_NOTIFY_TG_TOKEN` e `CLAUDE_NOTIFY_TG_CHAT`. Rede: liberar `api.telegram.org`.
+Opcional: `CLAUDE_NOTIFY_SO_PROJETOS` (JSON `{"chan_...": "Nome"}`) faz o bot avisar só desses projetos do app; sessões de outros projetos ou fora de projeto não avisam.
 
 ## Sincronizar o vault do Obsidian
 

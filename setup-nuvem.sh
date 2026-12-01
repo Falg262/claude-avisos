@@ -82,6 +82,8 @@ def main():
             return None
 
     def save_estado(e):
+        if chan:
+            e['chan'] = chan
         with open(est_path, 'w', encoding='utf-8') as f:
             json.dump(e, f, ensure_ascii=False)
 
@@ -140,6 +142,16 @@ def main():
                 nome_app = json.loads(os.environ.get('CLAUDE_NOTIFY_PROJETOS', '{}')).get(chan)
             except Exception:
                 nome_app = None
+    chan = chan or (get_estado() or {}).get('chan')
+    # Filtro opcional (variável CLAUDE_NOTIFY_SO_PROJETOS, JSON id chan_ -> nome): só avisa desses projetos.
+    try:
+        permitidos = json.loads(os.environ.get('CLAUDE_NOTIFY_SO_PROJETOS', '') or 'null')
+    except Exception:
+        permitidos = None
+    if permitidos:
+        if chan not in permitidos:
+            return
+        nome_app = permitidos[chan] or nome_app
     salvo = (get_estado() or {}).get('projeto')
     if nome_app:
         projeto = nome_app
@@ -212,10 +224,10 @@ def main():
             acao_painel = 'encerrada'
         else:
             return
-    update_painel(T, teclado, sid6, acao_painel, e or {}, projeto)
+    update_painel(T, teclado, sid6, acao_painel, e or {}, projeto, permitidos)
 
 
-def update_painel(T, teclado, sid6, acao, e, projeto):
+def update_painel(T, teclado, sid6, acao, e, projeto, permitidos=None):
     # Painel fixado, compartilhado entre o PC e a nuvem: o próprio texto fixado guarda o estado.
     chat = T('getChat', {})['result']
     pin = chat.get('pinned_message') or {}
@@ -224,6 +236,8 @@ def update_painel(T, teclado, sid6, acao, e, projeto):
         ls = [l for l in b.split('\n') if l.strip()]
         if not ls:
             continue
+        if permitidos and not any(re.search(rf'📁 {re.escape(n)}( |$)', ls[0]) for n in permitidos.values()):
+            continue  # bloco de projeto fora do filtro: some do painel
         m = re.match(r'^(⏳|🙋).*#([0-9a-f]{6})\s*$', ls[0])
         if m:
             blocos.append((m.group(2), ls))
@@ -244,7 +258,13 @@ def update_painel(T, teclado, sid6, acao, e, projeto):
         ultimo = [f'✅ Última: {como} às {agora():%H:%M}{proj} · {ONDE}']
         if e.get('prompt'):
             ultimo.append(f"💬 {e['prompt']}")
-    partes = ['📌 Claude: todas as sessões']
+    # título: o do filtro; sem filtro, mantém o que já está fixado (o PC pode ter filtro em filtro.json)
+    titulo = (pin.get('text') or '').split('\n', 1)[0]
+    if permitidos:
+        titulo = '📌 ' + ' + '.join(permitidos.values())
+    elif not titulo.startswith('📌'):
+        titulo = '📌 Claude: todas as sessões'
+    partes = [titulo]
     partes += ['\n'.join(ls) for _, ls in blocos] if blocos else ['💤 Ocioso']
     if ultimo:
         partes.append('\n'.join(ultimo))
